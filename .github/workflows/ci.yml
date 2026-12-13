@@ -1,0 +1,89 @@
+name: Java CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  build-and-verify:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up JDK 17
+        uses: actions/setup-java@v4
+        with:
+          java-version: '17'
+          distribution: 'temurin'
+
+      - name: Compile all Java modules
+        run: |
+          python3 - <<'EOF'
+          import glob
+          import os
+          import shutil
+          import subprocess
+          import sys
+
+          build_root = "/tmp/javademos-ci-build"
+          shutil.rmtree(build_root, ignore_errors=True)
+          os.makedirs(build_root, exist_ok=True)
+
+          modules = sorted(
+              d for d in os.listdir(".")
+              if os.path.isdir(os.path.join(d, "src")) and not d.startswith(".")
+          )
+
+          failed = []
+          for mod in modules:
+              sources = sorted(glob.glob(os.path.join(mod, "src", "**", "*.java"), recursive=True))
+              if not sources:
+                  continue
+              out_dir = os.path.join(build_root, mod)
+              os.makedirs(out_dir, exist_ok=True)
+              proc = subprocess.run(
+                  ["javac", "-encoding", "UTF-8", "-d", out_dir] + sources,
+                  capture_output=True,
+                  text=True,
+              )
+              if proc.returncode != 0:
+                  failed.append((mod, proc.stderr.strip()))
+
+          print(f"Compiled {len(modules) - len(failed)}/{len(modules)} modules successfully.")
+          if failed:
+              for mod, err in failed:
+                  print(f"::error::Compilation failed in {mod}:\n{err}", file=sys.stderr)
+              sys.exit(1)
+          EOF
+
+      - name: Verify relative links in README.md
+        run: |
+          python3 - <<'EOF'
+          import os
+          import re
+          import sys
+
+          with open("README.md", "r", encoding="utf-8") as f:
+              content = f.read()
+
+          links = re.findall(r'!?\[[^\]]*\]\(([^)]+)\)', content)
+          broken = []
+          checked = 0
+
+          for target in links:
+              if target.startswith(("http://", "https://", "#")):
+                  continue
+              path = target.split("#", 1)[0]
+              checked += 1
+              if not os.path.exists(path):
+                  broken.append(target)
+
+          print(f"Checked {checked} relative link(s) in README.md.")
+          if broken:
+              print("Broken links found:", broken, file=sys.stderr)
+              sys.exit(1)
+          print("All relative links exist.")
+          EOF
